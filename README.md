@@ -1,23 +1,10 @@
 # Personal Dashboard
 
-A minimalist, Instagram-style personal dashboard for planning and tracking day-to-day life — **todos, calendar deadlines, diet logs, fitness sessions, weight trends, goals, and a private diary** — all in one place. Built as a modular Next.js app with type-safe data models, local persistence, and production-ready deployment.
+A responsive, browser-local planner for tasks, deadlines, meals, workouts, weight trends, goals, and a password-protected diary. The dashboard shows task progress, upcoming deadlines, and daily wellness summaries. Built with Next.js, TypeScript, Tailwind CSS, and Chart.js.
 
-**Live Demo:** https://personal-dashboard-two-ochre.vercel.app/  
-**Source Code:** https://github.com/Ziyiiiii0718/Personal-dashboard.git
+[Open the live dashboard](https://personal-dashboard-two-ochre.vercel.app/)
 
----
-
-## Highlights
-
-- **Modular multi-page app** (Next.js App Router) with a consistent layout and reusable UI components.
-- **Local-first persistence** using browser storage for fast, account-free usage.
-- **Calendar + Todo workflow** designed for daily planning and quick navigation.
-- **Diet tracking (6 meals/day)** with date grouping and ordered meal structure for completion tracking.
-- **Fitness logging** supports multiple sessions per day across detailed categories.
-- **Weight tracking** includes a trend chart and goal line for progress visualization.
-- **Private diary module** with password-gated access (client-side encryption).
-
----
+The core planner works without an account. Entries are stored in the current browser for this site, and diary entries are encrypted in the browser. AI-assisted meal logging and nutrition-label scanning require the app's AI access password. Manual meal logging is available to every visitor.
 
 ## Tech Stack
 
@@ -33,8 +20,8 @@ A minimalist, Instagram-style personal dashboard for planning and tracking day-t
 ## Features
 
 ### Dashboard
-- Overview cards for **Todo**, **Upcoming deadlines**, **Diet Today**, **Fitness Today**, and **Weight**
-- Quick “View →” links into each module
+- Task progress and upcoming deadlines, followed by meals, movement, and weight summaries
+- Direct shortcuts to Goals and Diary and a grouped menu on desktop and mobile
 
 ### Todo
 - Add / complete / delete tasks
