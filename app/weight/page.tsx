@@ -5,7 +5,6 @@ import { useCallback, useEffect, useState } from "react";
 import { Line } from "react-chartjs-2";
 import { Button, Card, Input, PageLayout } from "../components/ui";
 import type { WeightEntry } from "./types";
-import type { ChartData, ChartDataset } from "chart.js";
 import {
   loadEntries,
   loadGoalKg,
@@ -37,11 +36,14 @@ export default function WeightPage() {
   const [goalInput, setGoalInput] = useState("");
 
   useEffect(() => {
-    setEntries(loadEntries());
-    const g = loadGoalKg();
-    setGoalKgState(g);
-    setGoalInput(g != null ? String(g) : "");
-    setMounted(true);
+    const frame = requestAnimationFrame(() => {
+      setEntries(loadEntries());
+      const g = loadGoalKg();
+      setGoalKgState(g);
+      setGoalInput(g != null ? String(g) : "");
+      setMounted(true);
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const persistEntries = useCallback((next: WeightEntry[]) => {

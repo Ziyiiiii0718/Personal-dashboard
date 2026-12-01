@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
   Badge,
@@ -98,10 +99,13 @@ export default function DietPage() {
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    setEntries(loadEntries());
-    setFoodLibrary(loadFoodLibrary());
-    setHabitsState(loadHabits());
-    setMounted(true);
+    const frame = requestAnimationFrame(() => {
+      setEntries(loadEntries());
+      setFoodLibrary(loadFoodLibrary());
+      setHabitsState(loadHabits());
+      setMounted(true);
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const persist = useCallback((next: DietEntry[]) => {
@@ -185,6 +189,7 @@ export default function DietPage() {
 
   return (
     <PageLayout title="Diet">
+      <Link className="text-sm font-medium underline" href="/diet/example">Try the sample AI logging flow</Link>
       <div className="-mt-2 grid grid-cols-2 gap-4 sm:flex sm:flex-wrap sm:items-end">
         <label className="flex min-w-0 flex-col gap-1.5">
           <span className="text-xs font-medium text-muted">Date</span>

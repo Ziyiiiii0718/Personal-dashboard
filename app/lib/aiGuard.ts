@@ -1,7 +1,7 @@
 /**
  * Server-only access control for the /api/ai/* routes: every request must carry
  * the shared password from the AI_ACCESS_PASSWORD env var, and is rate limited
- * per IP so the Anthropic key can't be drained or the password brute-forced.
+ * per observed IP to slow repeated requests and password guesses.
  *
  * Limits are held in memory, so on serverless hosting each running instance
  * counts separately and restarts reset them. The password is the real barrier;

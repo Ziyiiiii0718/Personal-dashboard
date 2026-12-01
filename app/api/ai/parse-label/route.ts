@@ -2,20 +2,16 @@ import { NextResponse } from "next/server";
 import {
   AnthropicError,
   callClaude,
-  parseJsonResponse,
   type ImageBlock,
 } from "../../../lib/anthropic";
 import { guardAiRequest } from "../../../lib/aiGuard";
+
+import { objectValue, parseJsonResponse, validateLabel } from "../../../lib/aiResponse";
 
 export const runtime = "nodejs";
 
 /** Base64 characters; the browser compresses photos well below this. */
 const MAX_IMAGE_BASE64_LENGTH = 4_000_000;
-
-interface RequestBody {
-  imageBase64?: string;
-  mediaType?: string;
-}
 
 const ALLOWED_MEDIA = [
   "image/jpeg",
@@ -28,7 +24,7 @@ const SYSTEM = `You read a photo of a food nutrition label (营养成分表) and
 
 Rules:
 - Identify the product name if visible (otherwise leave it empty).
-- Read the basis the numbers are stated per (e.g. "per 100g", "每100克", "per serving (30g)") and put it in "basis".
+- Read the basis the numbers are stated per (e.g. "per 100g", "每100克", "per serving (30g)") and put it in "basis". Use an empty string if unreadable.
 - Extract calories in kcal and macros (protein, carbs, fat) in grams for that basis.
 - If the label uses kilojoules (kJ), convert to kcal (divide by 4.184).
 - If a value is not on the label, use null.
@@ -40,15 +36,15 @@ export async function POST(req: Request) {
   const denied = guardAiRequest(req);
   if (denied) return denied;
 
-  let body: RequestBody;
+  let body: Record<string, unknown>;
   try {
-    body = (await req.json()) as RequestBody;
+    body = objectValue(await req.json());
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const data = (body.imageBase64 ?? "").trim();
-  const mediaType = (body.mediaType ?? "").trim();
+  const data = typeof body.imageBase64 === "string" ? body.imageBase64.trim() : "";
+  const mediaType = typeof body.mediaType === "string" ? body.mediaType.trim() : "";
   if (!data) {
     return NextResponse.json(
       { error: "imageBase64 is required." },
@@ -83,36 +79,14 @@ export async function POST(req: Request) {
       maxTokens: 600,
     });
 
-    const parsed = parseJsonResponse<{
-      name?: string;
-      basis?: string;
-      calories?: number | null;
-      protein?: number | null;
-      carbs?: number | null;
-      fat?: number | null;
-      note?: string | null;
-    }>(raw);
-
-    return NextResponse.json({
-      name: parsed.name?.trim() || "",
-      basis: parsed.basis?.trim() || "per 100g",
-      calories: num(parsed.calories),
-      protein: num(parsed.protein),
-      carbs: num(parsed.carbs),
-      fat: num(parsed.fat),
-      note: parsed.note?.trim() || undefined,
-    });
+    return NextResponse.json(validateLabel(parseJsonResponse(raw)));
   } catch (err) {
     if (err instanceof AnthropicError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     return NextResponse.json(
-      { error: "Could not read the label. Please try a clearer photo." },
+      { error: "Could not read nutrition values and their serving basis. Try a clearer photo or enter them manually." },
       { status: 502 }
     );
   }
-}
-
-function num(x: unknown): number | undefined {
-  return typeof x === "number" && Number.isFinite(x) ? x : undefined;
 }

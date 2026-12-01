@@ -83,6 +83,7 @@ function parseEntriesJson(json: string): DiaryEntry[] {
       typeof x.id === "string" &&
       typeof x.dateISO === "string" &&
       typeof x.content === "string" &&
+      (x.title === undefined || typeof x.title === "string") &&
       typeof x.updatedAt === "string" &&
       typeof x.createdAt === "string"
   );
@@ -94,7 +95,8 @@ function parseEntriesJson(json: string): DiaryEntry[] {
 export async function loadEntries(password: string): Promise<DiaryEntry[]> {
   const saltB64 = getStoredSalt();
   const cipherB64 = getStoredCipher();
-  if (!saltB64 || !cipherB64) return [];
+  if (!saltB64 && !cipherB64) return [];
+  if (!saltB64 || !cipherB64) throw new Error("Incomplete diary vault.");
   const salt = base64ToSalt(saltB64);
   const plaintext = await decrypt(cipherB64, password, salt);
   return parseEntriesJson(plaintext);
@@ -105,19 +107,22 @@ export async function loadEntries(password: string): Promise<DiaryEntry[]> {
  */
 export async function saveEntries(
   password: string,
-  entries: DiaryEntry[]
-): Promise<void> {
-  let saltB64 = getStoredSalt();
+  entries: DiaryEntry[],
+  expectedCipher = getStoredCipher()
+): Promise<string> {
+  const previousSalt = getStoredSalt();
+  const previousCipher = getStoredCipher();
+  if (previousCipher !== expectedCipher) throw new Error("Diary changed while editing.");
+  let saltB64 = previousSalt;
   if (!saltB64) {
     const salt = generateSalt();
     saltB64 = saltToBase64(salt);
-    setStoredSalt(saltB64);
   }
   const salt = base64ToSalt(saltB64);
   const plaintext = JSON.stringify(entries);
   const cipherB64 = await encrypt(plaintext, password, salt);
-  setStoredCipher(cipherB64);
-  setMeta({ lastUpdated: new Date().toISOString() });
+  await commitVault(saltB64, cipherB64, previousSalt, previousCipher);
+  return cipherB64;
 }
 
 /** Check if a vault exists (salt or cipher present). */
@@ -134,16 +139,17 @@ export async function setPassword(
   currentPassword?: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    const previousSalt = getStoredSalt();
+    const previousCipher = getStoredCipher();
     let entries: DiaryEntry[] = [];
-    if (currentPassword && hasVault()) {
+    if (hasVault()) {
+      if (!currentPassword) return { success: false, error: "Enter the current diary password." };
       entries = await loadEntries(currentPassword);
     }
     const salt = generateSalt();
-    setStoredSalt(saltToBase64(salt));
     const plaintext = JSON.stringify(entries);
     const cipherB64 = await encrypt(plaintext, newPassword, salt);
-    setStoredCipher(cipherB64);
-    setMeta({ lastUpdated: new Date().toISOString() });
+    await commitVault(saltToBase64(salt), cipherB64, previousSalt, previousCipher);
     return { success: true };
   } catch (e) {
     return {
@@ -160,24 +166,80 @@ export function exportBackup(): string {
   return JSON.stringify({ salt: salt ?? "", cipher: cipher ?? "" });
 }
 
-/**
- * Import backup: replace salt and cipher with uploaded data.
- * Caller should confirm before calling.
- */
-export function importBackup(json: string): { success: boolean; error?: string } {
+/** Verify that the original export can be decrypted before replacing the vault. */
+export async function importBackup(json: string, password: string): Promise<{ success: boolean; error?: string }> {
+  const previousSalt = getStoredSalt();
+  const previousCipher = getStoredCipher();
+  let salt: string;
+  let cipher: string;
   try {
-    const o = JSON.parse(json) as { salt?: string; cipher?: string };
-    if (typeof o?.salt === "string" && typeof o?.cipher === "string") {
-      setStoredSalt(o.salt);
-      setStoredCipher(o.cipher);
-      setMeta({ lastUpdated: new Date().toISOString() });
-      return { success: true };
+    const value = JSON.parse(json);
+    if (typeof value?.salt !== "string" || typeof value?.cipher !== "string") {
+      throw new Error("Invalid backup");
     }
-    return { success: false, error: "Invalid backup format" };
-  } catch (e) {
+    ({ salt, cipher } = value);
+    if (base64ToSalt(salt).length !== 16 || base64ToSalt(cipher).length < 28) {
+      throw new Error("Invalid backup");
+    }
+  } catch {
+    return { success: false, error: "Invalid diary backup file." };
+  }
+
+  try {
+    const plaintext = await decrypt(cipher, password, base64ToSalt(salt));
+    const decoded: unknown = JSON.parse(plaintext);
+    if (!Array.isArray(decoded) || parseEntriesJson(plaintext).length !== decoded.length) {
+      throw new Error("Invalid entries");
+    }
+  } catch {
+    return { success: false, error: "Wrong backup password or damaged diary data." };
+  }
+
+  try {
+    await commitVault(salt, cipher, previousSalt, previousCipher);
+    return { success: true };
+  } catch (error) {
     return {
       success: false,
-      error: e instanceof Error ? e.message : "Unknown error",
+      error: error instanceof VaultChangedError
+        ? "The local diary changed during verification. Review it and retry."
+        : "Could not save the restored diary. Check browser storage and retry.",
     };
+  }
+}
+
+class VaultChangedError extends Error {
+  constructor() {
+    super("Diary changed while saving.");
+  }
+}
+
+async function commitVault(salt: string, cipher: string, previousSalt: string | null, previousCipher: string | null) {
+  const commit = () => {
+    if (getStoredSalt() !== previousSalt || getStoredCipher() !== previousCipher) throw new VaultChangedError();
+    writeVault(salt, cipher, previousSalt);
+  };
+  // Serialize cooperating tabs where Web Locks are available.
+  const locks = typeof window === "undefined" ? undefined : window.navigator?.locks;
+  if (locks) {
+    await locks.request("pld-diary-vault", commit);
+  } else {
+    commit();
+  }
+}
+
+function writeVault(salt: string, cipher: string, previousSalt: string | null): void {
+  if (salt !== previousSalt) setStoredSalt(salt);
+  try {
+    setStoredCipher(cipher);
+  } catch (error) {
+    if (previousSalt === null) removeItem(SALT_KEY);
+    else if (salt !== previousSalt) setStoredSalt(previousSalt);
+    throw error;
+  }
+  try {
+    setMeta({ lastUpdated: new Date().toISOString() });
+  } catch {
+    // The timestamp is optional, and the vault was already saved.
   }
 }

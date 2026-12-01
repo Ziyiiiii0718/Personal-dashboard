@@ -23,15 +23,18 @@ export default function TodoPage() {
   const [newText, setNewText] = useState("");
 
   useEffect(() => {
-    const deadlines = loadDeadlines();
-    let todos = loadTodos();
-    const synced = syncTodosFromDeadlines(deadlines, todos);
-    if (synced.length !== todos.length || synced.some((t, i) => t.id !== todos[i]?.id)) {
-      saveTodos(synced);
-      todos = synced;
-    }
-    setItems(todos);
-    setMounted(true);
+    const frame = requestAnimationFrame(() => {
+      const deadlines = loadDeadlines();
+      let todos = loadTodos();
+      const synced = syncTodosFromDeadlines(deadlines, todos);
+      if (synced.length !== todos.length || synced.some((t, i) => t.id !== todos[i]?.id)) {
+        saveTodos(synced);
+        todos = synced;
+      }
+      setItems(todos);
+      setMounted(true);
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const persist = useCallback((next: TodoItem[]) => {

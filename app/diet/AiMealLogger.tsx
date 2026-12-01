@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Card, Input, Textarea } from "../components/ui";
 import { AiAccessError, postAi } from "../lib/aiClient";
+import { mealTotals, validateMeal } from "../lib/aiResponse";
 import { useSpeechRecognition } from "../lib/useSpeechRecognition";
 import { AiAccessPrompt } from "./AiAccessPrompt";
 import type {
@@ -10,10 +11,10 @@ import type {
   FoodItem,
   MealType,
   ParsedMealItem,
-  ParsedMealResult,
 } from "./types";
 
-interface Props {
+interface LiveProps {
+  sample?: false;
   dateISO: string;
   mealType: MealType;
   foodLibrary: FoodItem[];
@@ -23,32 +24,18 @@ interface Props {
 
 type EditableItem = ParsedMealItem;
 
-function computeTotals(items: EditableItem[]) {
-  const t = items.reduce(
-    (acc, i) => ({
-      calories: acc.calories + (i.calories ?? 0),
-      protein: acc.protein + (i.protein ?? 0),
-      carbs: acc.carbs + (i.carbs ?? 0),
-      fat: acc.fat + (i.fat ?? 0),
-    }),
-    { calories: 0, protein: 0, carbs: 0, fat: 0 }
-  );
-  return {
-    calories: Math.round(t.calories),
-    protein: Math.round(t.protein * 10) / 10,
-    carbs: Math.round(t.carbs * 10) / 10,
-    fat: Math.round(t.fat * 10) / 10,
-  };
-}
+const SAMPLE_INPUT = "Two scrambled eggs and a slice of toast";
+const SAMPLE_MEAL = {
+  items: [
+    { name: "Scrambled eggs", quantity: "2 eggs", calories: 180, protein: 12, carbs: 1, fat: 14 },
+    { name: "Toast", quantity: "1 slice", calories: 80, protein: 3, carbs: 15, fat: 1 },
+  ],
+  summary: "Sample estimates for two large eggs and one slice of toast.",
+};
 
-export function AiMealLogger({
-  dateISO,
-  mealType,
-  foodLibrary,
-  habits,
-  onSaved,
-}: Props) {
-  const [description, setDescription] = useState("");
+export function AiMealLogger(props: LiveProps | { sample: true }) {
+  const sample = props.sample;
+  const [description, setDescription] = useState(sample ? SAMPLE_INPUT : "");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [accessPrompt, setAccessPrompt] = useState<{
@@ -80,6 +67,13 @@ export function AiMealLogger({
   const handleAnalyze = async () => {
     const text = description.trim();
     if (!text) return;
+    if (props.sample) {
+      const result = validateMeal(SAMPLE_MEAL);
+      setItems(result.items);
+      setSummary(result.summary);
+      return;
+    }
+    const { mealType, foodLibrary, habits } = props;
     if (speech.listening) speech.stop();
     setLoading(true);
     setError(null);
@@ -87,15 +81,23 @@ export function AiMealLogger({
     setItems(null);
     setSummary(undefined);
     try {
-      const data = await postAi<ParsedMealResult>(
+      const data = await postAi(
         "/api/ai/parse-meal",
-        { description: text, mealType, foodLibrary, habits },
-        "Analysis failed."
+        {
+          description: text,
+          mealType,
+          foodLibrary: foodLibrary.map(({ id, name, basis, calories, protein, carbs, fat, note }) =>
+            ({ id, name, basis, calories, protein, carbs, fat, note })
+          ),
+          habits,
+        },
+        "Could not read the meal estimate. Try again or use manual entry.",
+        (value) => validateMeal(value, foodLibrary.map(({ id }) => id))
       );
       setItems(data.items);
       setSummary(data.summary);
       if (data.items.length === 0) {
-        setError("The AI didn't find any food items. Try rephrasing.");
+        setError("The AI found no food items. Try rephrasing or use manual entry.");
       }
     } catch (e) {
       if (e instanceof AiAccessError) {
@@ -119,26 +121,32 @@ export function AiMealLogger({
   };
 
   const handleSave = () => {
-    if (!items || items.length === 0) return;
-    const totals = computeTotals(items);
+    if (props.sample || !items || items.length === 0) return;
+    const { dateISO, mealType, onSaved } = props;
+    const totals = mealTotals(items);
+    if (items.some(({ name }) => !name.trim())) {
+      setError("Enter a name for each food or remove the unnamed item.");
+      return;
+    }
     const itemsText = items
-      .map((i) => (i.quantity ? `${i.name} (${i.quantity})` : i.name))
+      .map(({ name, quantity }) => quantity?.trim() ? `${name.trim()} (${quantity.trim()})` : name.trim())
       .join(", ");
     const entry: DietEntry = {
       id: crypto.randomUUID(),
       dateISO,
       mealType,
       itemsText,
-      calories: totals.calories || undefined,
-      protein: totals.protein || undefined,
-      carbs: totals.carbs || undefined,
-      fat: totals.fat || undefined,
+      calories: items.every((item) => item.calories !== undefined) ? totals.calories : undefined,
+      protein: items.every((item) => item.protein !== undefined) ? totals.protein : undefined,
+      carbs: items.every((item) => item.carbs !== undefined) ? totals.carbs : undefined,
+      fat: items.every((item) => item.fat !== undefined) ? totals.fat : undefined,
       note: summary,
       aiGenerated: true,
       createdAt: new Date().toISOString(),
     };
     onSaved(entry);
     // Reset for the next meal.
+    setError(null);
     setItems(null);
     setSummary(undefined);
     setDescription("");
@@ -146,31 +154,32 @@ export function AiMealLogger({
     prefixRef.current = "";
   };
 
-  const totals = items ? computeTotals(items) : null;
+  const totals = items ? mealTotals(items) : null;
 
   return (
     <Card
       header={
         <h2 className="text-base font-semibold text-heading">
-          ✨ AI meal logger
+          {sample ? "Meal logging example" : "AI meal logger"}
         </h2>
       }
     >
       <div className="space-y-3">
         <label className="flex flex-col gap-1.5">
           <span className="text-xs font-medium text-muted">
-            Describe your meal — type or use the mic
+            {sample ? "Sample input" : "Describe your meal or use the microphone"}
           </span>
           <Textarea
             value={description + (speech.interim ? ` ${speech.interim}` : "")}
             onChange={(e) => setDescription(e.target.value)}
+            readOnly={sample}
             placeholder="e.g. a bowl of rice, two fried eggs, and a cup of soy milk"
             rows={2}
           />
         </label>
 
         <div className="flex flex-wrap items-center gap-2">
-          {speech.supported && (
+          {!sample && speech.supported && (
             <Button
               type="button"
               variant={speech.listening ? "primary" : "secondary"}
@@ -185,18 +194,20 @@ export function AiMealLogger({
             disabled={loading || !description.trim()}
             title={!description.trim() ? "Describe your meal first" : undefined}
           >
-            {loading ? "Analyzing…" : "Analyze with AI"}
+            {sample ? "Show sample output" : loading ? "Analyzing…" : "Analyze with AI"}
           </Button>
           {speech.listening && (
             <span className="text-xs text-muted">Listening…</span>
           )}
         </div>
 
-        {!speech.supported && (
+        {!sample && !speech.supported && (
           <p className="text-xs text-muted">
             Voice input isn’t supported in this browser — typing works fine.
           </p>
         )}
+
+        {!sample && speech.error && <p role="alert" className="text-sm text-danger">{speech.error}</p>}
 
         {accessPrompt && (
           <AiAccessPrompt
@@ -206,7 +217,7 @@ export function AiMealLogger({
         )}
 
         {error && (
-          <p className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-danger">
+          <p role="alert" className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-danger">
             {error}
           </p>
         )}
@@ -214,7 +225,7 @@ export function AiMealLogger({
         {items && items.length > 0 && totals && (
           <div className="space-y-3 rounded-xl border border-border bg-surface p-3">
             <p className="text-xs font-medium text-muted">
-              Review & edit before saving
+              {sample ? "Sample output · Edit the fields to see totals update" : "Review & edit before saving"}
             </p>
             <ul className="space-y-3">
               {items.map((item, idx) => (
@@ -284,10 +295,11 @@ export function AiMealLogger({
                   · {totals.protein}P / {totals.carbs}C / {totals.fat}F
                 </span>
               </p>
-              <Button type="button" onClick={handleSave}>
-                Save to diary
-              </Button>
+              {!sample && <Button type="button" onClick={handleSave}>Save meal</Button>}
             </div>
+            {items.some((item) => [item.calories, item.protein, item.carbs, item.fat].includes(undefined)) && (
+              <p className="text-xs text-muted">Totals reflect the entered values. A meal total is saved only when every item has a value for that field.</p>
+            )}
             {summary && <p className="text-xs text-muted">{summary}</p>}
           </div>
         )}
@@ -311,12 +323,13 @@ function MacroField({
       <Input
         type="number"
         min={0}
+        step="any"
         value={value ?? ""}
         onChange={(e) => {
           const raw = e.target.value;
           if (raw === "") return onChange(undefined);
           const n = Number(raw);
-          onChange(Number.isFinite(n) ? n : undefined);
+          if (Number.isFinite(n) && n >= 0 && n <= 1_000_000) onChange(n);
         }}
       />
     </label>

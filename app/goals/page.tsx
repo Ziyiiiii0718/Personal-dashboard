@@ -36,8 +36,11 @@ export default function GoalsPage() {
   const [editForm, setEditForm] = useState(emptyForm);
 
   useEffect(() => {
-    setGoals(loadGoals());
-    setMounted(true);
+    const frame = requestAnimationFrame(() => {
+      setGoals(loadGoals());
+      setMounted(true);
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const persist = useCallback((next: Goal[]) => {

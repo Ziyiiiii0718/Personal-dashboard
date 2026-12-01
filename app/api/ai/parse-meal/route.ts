@@ -2,19 +2,12 @@ import { NextResponse } from "next/server";
 import {
   AnthropicError,
   callClaude,
-  parseJsonResponse,
 } from "../../../lib/anthropic";
 import { guardAiRequest } from "../../../lib/aiGuard";
-import type { FoodItem, ParsedMealResult } from "../../../diet/types";
+
+import { objectValue, parseJsonResponse, validateMeal } from "../../../lib/aiResponse";
 
 export const runtime = "nodejs";
-
-interface RequestBody {
-  description?: string;
-  mealType?: string;
-  foodLibrary?: FoodItem[];
-  habits?: string;
-}
 
 const SYSTEM = `You are a nutrition assistant that converts a free-text meal description into structured items with estimated nutrition.
 
@@ -41,14 +34,14 @@ export async function POST(req: Request) {
   const denied = guardAiRequest(req);
   if (denied) return denied;
 
-  let body: RequestBody;
+  let body: Record<string, unknown>;
   try {
-    body = (await req.json()) as RequestBody;
+    body = objectValue(await req.json());
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const description = (body.description ?? "").trim();
+  const description = (typeof body.description === "string" ? body.description.trim() : "");
   if (!description) {
     return NextResponse.json(
       { error: "description is required." },
@@ -56,7 +49,17 @@ export async function POST(req: Request) {
     );
   }
 
-  const library = Array.isArray(body.foodLibrary) ? body.foodLibrary : [];
+  const library = Array.isArray(body.foodLibrary)
+    ? body.foodLibrary.filter((food) =>
+      food && typeof food === "object" &&
+      typeof food.id === "string" && typeof food.name === "string" &&
+      typeof food.basis === "string" &&
+      (food.note == null || typeof food.note === "string") &&
+      [food.calories, food.protein, food.carbs, food.fat].every((value) =>
+        value == null || (typeof value === "number" && Number.isFinite(value) && value >= 0)
+      )
+    )
+    : [];
   const libraryText =
     library.length > 0
       ? library
@@ -70,8 +73,8 @@ export async function POST(req: Request) {
           .join("\n")
       : "(empty)";
 
-  const habits = (body.habits ?? "").trim() || "(none provided)";
-  const mealType = (body.mealType ?? "").trim() || "(unspecified)";
+  const habits = (typeof body.habits === "string" ? body.habits.trim() : "") || "(none provided)";
+  const mealType = (typeof body.mealType === "string" ? body.mealType.trim() : "") || "(unspecified)";
 
   const userText = [
     `Meal type: ${mealType}`,
@@ -91,69 +94,14 @@ export async function POST(req: Request) {
       maxTokens: 1500,
     });
 
-    const parsed = parseJsonResponse<{
-      items?: Array<{
-        name?: string;
-        quantity?: string;
-        calories?: number;
-        protein?: number;
-        carbs?: number;
-        fat?: number;
-        matchedFoodId?: string | null;
-        note?: string | null;
-      }>;
-      summary?: string;
-    }>(raw);
-
-    const items = (parsed.items ?? [])
-      .filter((i) => i && typeof i.name === "string" && i.name.trim())
-      .map((i) => ({
-        name: i.name!.trim(),
-        quantity: i.quantity?.trim() || undefined,
-        calories: num(i.calories),
-        protein: num(i.protein),
-        carbs: num(i.carbs),
-        fat: num(i.fat),
-        matchedFoodId: i.matchedFoodId || undefined,
-        note: i.note?.trim() || undefined,
-      }));
-
-    const totals = items.reduce(
-      (acc, i) => ({
-        calories: acc.calories + (i.calories ?? 0),
-        protein: acc.protein + (i.protein ?? 0),
-        carbs: acc.carbs + (i.carbs ?? 0),
-        fat: acc.fat + (i.fat ?? 0),
-      }),
-      { calories: 0, protein: 0, carbs: 0, fat: 0 }
-    );
-
-    const result: ParsedMealResult = {
-      items,
-      totals: {
-        calories: Math.round(totals.calories),
-        protein: round1(totals.protein),
-        carbs: round1(totals.carbs),
-        fat: round1(totals.fat),
-      },
-      summary: parsed.summary?.trim() || undefined,
-    };
-
-    return NextResponse.json(result);
+    return NextResponse.json(validateMeal(parseJsonResponse(raw), library.map((food) => food.id)));
   } catch (err) {
     if (err instanceof AnthropicError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     return NextResponse.json(
-      { error: "Could not understand the AI response. Please try again." },
+      { error: "Could not read a complete meal estimate. Try rephrasing, or enter the meal manually." },
       { status: 502 }
     );
   }
-}
-
-function num(x: unknown): number | undefined {
-  return typeof x === "number" && Number.isFinite(x) ? x : undefined;
-}
-function round1(x: number): number {
-  return Math.round(x * 10) / 10;
 }

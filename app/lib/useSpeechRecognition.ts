@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 /* ── Minimal Web Speech API typings (not in the standard DOM lib) ── */
 interface SpeechRecognitionAlternative {
@@ -59,8 +59,12 @@ export interface UseSpeechRecognition {
  * Browser-native speech-to-text. Defaults to the user's UI language so it
  * handles Chinese, English, etc. Works in Chrome / Edge / Safari.
  */
+const subscribeToSpeechSupport = () => () => {};
+const getSpeechSupport = () => getRecognitionCtor() !== null;
+const getServerSpeechSupport = () => false;
+
 export function useSpeechRecognition(lang?: string): UseSpeechRecognition {
-  const [supported, setSupported] = useState(false);
+  const supported = useSyncExternalStore(subscribeToSpeechSupport, getSpeechSupport, getServerSpeechSupport);
   const [listening, setListening] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [interim, setInterim] = useState("");
@@ -69,11 +73,7 @@ export function useSpeechRecognition(lang?: string): UseSpeechRecognition {
 
   useEffect(() => {
     const Ctor = getRecognitionCtor();
-    if (!Ctor) {
-      setSupported(false);
-      return;
-    }
-    setSupported(true);
+    if (!Ctor) return;
     const recognition = new Ctor();
     recognition.continuous = true;
     recognition.interimResults = true;
@@ -96,7 +96,10 @@ export function useSpeechRecognition(lang?: string): UseSpeechRecognition {
       setInterim(interimChunk);
     };
     recognition.onerror = (e: SpeechRecognitionErrorEvent) => {
-      setError(e.error || "speech recognition error");
+      setError(e.error === "not-allowed"
+        ? "Microphone permission was denied. Allow access or type your meal."
+        : "Speech recognition failed. Try again or type your meal.");
+      setInterim("");
       setListening(false);
     };
     recognition.onend = () => {
@@ -126,7 +129,7 @@ export function useSpeechRecognition(lang?: string): UseSpeechRecognition {
       recognition.start();
       setListening(true);
     } catch {
-      // start() throws if already started — ignore.
+      setError("Could not start the microphone. Try again or type your meal.");
     }
   }, []);
 

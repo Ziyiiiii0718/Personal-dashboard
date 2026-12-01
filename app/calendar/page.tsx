@@ -31,8 +31,11 @@ export default function CalendarPage() {
   const [notes, setNotes] = useState("");
 
   useEffect(() => {
-    setItems(loadDeadlines());
-    setMounted(true);
+    const frame = requestAnimationFrame(() => {
+      setItems(loadDeadlines());
+      setMounted(true);
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const persist = useCallback((next: DeadlineItem[]) => {

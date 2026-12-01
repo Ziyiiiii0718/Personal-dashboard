@@ -1,3 +1,5 @@
+import { objectValue } from "./aiResponse";
+
 /**
  * Server-only helper for calling the Anthropic Messages API.
  * The API key lives in the ANTHROPIC_API_KEY env var and never reaches the client.
@@ -45,44 +47,62 @@ export async function callClaude({
   }
   const model = process.env.ANTHROPIC_MODEL || DEFAULT_MODEL;
 
-  const res = await fetch(API_URL, {
-    method: "POST",
-    headers: {
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: maxTokens,
-      system,
-      messages: [{ role: "user", content }],
-    }),
-  });
-
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new AnthropicError(
-      `Anthropic API error (${res.status}): ${detail.slice(0, 400)}`,
-      res.status
-    );
+  const signal = AbortSignal.timeout(20_000);
+  let res: Response;
+  try {
+    res = await fetch(API_URL, {
+      signal,
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: maxTokens,
+        system,
+        messages: [{ role: "user", content }],
+      }),
+    });
+  } catch {
+    throw providerConnectionError(signal);
   }
 
-  const data = (await res.json()) as {
-    content?: Array<{ type: string; text?: string }>;
-  };
-  return (data.content ?? [])
-    .filter((b) => b.type === "text" && typeof b.text === "string")
-    .map((b) => b.text as string)
-    .join("\n")
-    .trim();
+  if (!res.ok) {
+    if (res.status === 429) {
+      throw new AnthropicError("The AI service is busy. Please try again shortly.", 429);
+    }
+    throw new AnthropicError("The AI service is unavailable. Please retry or use manual entry.", 502);
+  }
+
+  let payload: unknown;
+  try {
+    payload = await res.json();
+  } catch (error) {
+    if (error instanceof SyntaxError && !signal.aborted) {
+      throw new AnthropicError("The AI service returned an unreadable response. Please retry.", 502);
+    }
+    throw providerConnectionError(signal);
+  }
+
+  try {
+    const { content, stop_reason } = objectValue(payload);
+    if (!Array.isArray(content) || stop_reason === "max_tokens") throw new Error("Incomplete response");
+    const text = content.map(objectValue)
+      .filter((block) => block.type === "text" && typeof block.text === "string")
+      .map((block) => block.text)
+      .join("\n")
+      .trim();
+    if (!text) throw new Error("Missing response text");
+    return text;
+  } catch {
+    throw new AnthropicError("The AI service returned an incomplete response. Please retry or use manual entry.", 502);
+  }
 }
 
-/** Strip ```json / ``` fences and parse JSON; throws on failure. */
-export function parseJsonResponse<T>(text: string): T {
-  const cleaned = text
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-  return JSON.parse(cleaned) as T;
+function providerConnectionError(signal: AbortSignal) {
+  return signal.aborted
+    ? new AnthropicError("The AI service timed out. Please retry or use manual entry.", 504)
+    : new AnthropicError("Could not reach the AI service. Please retry or use manual entry.", 502);
 }

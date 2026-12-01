@@ -8,11 +8,12 @@ import {
   PageLayout,
   Textarea,
 } from "../components/ui";
+import { DiaryRestore } from "./DiaryRestore";
 import type { DiaryEntry } from "./types";
 import {
   exportBackup,
   hasVault,
-  importBackup,
+  getStoredCipher,
   loadEntries,
   saveEntries,
   setLockState,
@@ -48,26 +49,35 @@ export default function DiaryPage() {
   const [formDate, setFormDate] = useState(todayISO());
   const [formTitle, setFormTitle] = useState("");
   const [formContent, setFormContent] = useState("");
-  const [importConfirm, setImportConfirm] = useState(false);
-  const [importError, setImportError] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const savingRef = useRef(false);
+  const cipherRef = useRef<string | null>(null);
   const passwordRef = useRef<string | null>(null);
   const inactivityRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleLock = useCallback(() => {
+    passwordRef.current = null;
+    cipherRef.current = null;
+    setLockState(true);
+    setUnlocked(false);
+    setEntries([]);
+    setEditingId(null);
+    setFormDate(todayISO());
+    setFormTitle("");
+    setFormContent("");
+    setSaveError("");
+  }, []);
 
   const resetInactivityTimer = useCallback(() => {
     if (!unlocked) return;
     if (inactivityRef.current) clearTimeout(inactivityRef.current);
-    inactivityRef.current = setTimeout(() => {
-      passwordRef.current = null;
-      setLockState(true);
-      setUnlocked(false);
-      setEntries([]);
-    }, INACTIVITY_MS);
-  }, [unlocked]);
+    inactivityRef.current = setTimeout(handleLock, INACTIVITY_MS);
+  }, [unlocked, handleLock]);
 
   useEffect(() => {
     setLockState(true);
-    setLoading(false);
+    const frame = requestAnimationFrame(() => setLoading(false));
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {
@@ -86,11 +96,20 @@ export default function DiaryPage() {
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     setUnlockError("");
-    const pwd = password.trim();
-    if (!pwd) return;
+    if (!password) return;
     setLoading(true);
     try {
-      const list = await loadEntries(pwd);
+      const cipher = getStoredCipher();
+      if (!cipher) throw new Error("No diary vault.");
+      let pwd = password;
+      const list = await loadEntries(pwd).catch(() => {
+        const trimmed = pwd.trim();
+        if (trimmed === pwd) throw new Error("Invalid diary password.");
+        pwd = trimmed;
+        return loadEntries(pwd);
+      });
+      if (getStoredCipher() !== cipher) throw new Error("Diary changed during unlock.");
+      cipherRef.current = cipher;
       setEntries(list);
       passwordRef.current = pwd;
       setLockState(false);
@@ -103,23 +122,26 @@ export default function DiaryPage() {
     }
   };
 
-  const handleLock = () => {
-    passwordRef.current = null;
-    setLockState(true);
-    setUnlocked(false);
-    setEntries([]);
-    setEditingId(null);
-  };
 
   const persistEntries = useCallback(
     async (next: DiaryEntry[]) => {
       const pwd = passwordRef.current;
-      if (!pwd) return;
+      if (!pwd || savingRef.current) return false;
+      savingRef.current = true;
+      setSaveError("");
       try {
-        await saveEntries(pwd, next);
+        const cipher = await saveEntries(pwd, next, cipherRef.current);
+        if (passwordRef.current !== pwd) return false;
+        cipherRef.current = cipher;
         setEntries(next);
-      } catch {
-        // e.g. quota; could show toast
+        return true;
+      } catch (error) {
+        setSaveError(error instanceof Error && error.message.startsWith("Diary changed")
+          ? "The diary changed in this browser. Copy any unsaved text, then lock and reopen it."
+          : "Could not save the diary. Check available browser storage and retry.");
+        return false;
+      } finally {
+        savingRef.current = false;
       }
     },
     []
@@ -148,7 +170,10 @@ export default function DiaryPage() {
         setSetPwdNew("");
         setSetPwdConfirm("");
         setSetPwdCurrent("");
+        const cipher = getStoredCipher();
         const list = await loadEntries(setPwdNew);
+        if (getStoredCipher() !== cipher) throw new Error("Diary changed during unlock.");
+        cipherRef.current = cipher;
         setEntries(list);
         passwordRef.current = setPwdNew;
         setLockState(false);
@@ -163,7 +188,7 @@ export default function DiaryPage() {
     }
   };
 
-  const handleAddEntry = (e: React.FormEvent) => {
+  const handleAddEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     const content = formContent.trim();
     if (!content) return;
@@ -176,19 +201,19 @@ export default function DiaryPage() {
       updatedAt: now,
       createdAt: now,
     };
-    persistEntries([newEntry, ...entries]);
+    if (!await persistEntries([newEntry, ...entries])) return;
     setFormDate(todayISO());
     setFormTitle("");
     setFormContent("");
   };
 
-  const handleUpdateEntry = (e: React.FormEvent) => {
+  const handleUpdateEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingId) return;
     const content = formContent.trim();
     if (!content) return;
     const now = new Date().toISOString();
-    persistEntries(
+    const saved = await persistEntries(
       entries.map((e) =>
         e.id === editingId
           ? {
@@ -201,6 +226,7 @@ export default function DiaryPage() {
           : e
       )
     );
+    if (!saved) return;
     setEditingId(null);
     setFormDate(todayISO());
     setFormTitle("");
@@ -214,9 +240,9 @@ export default function DiaryPage() {
     setFormContent(entry.content);
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (confirm("Delete this entry?")) {
-      persistEntries(entries.filter((e) => e.id !== id));
+      if (!await persistEntries(entries.filter((e) => e.id !== id))) return;
       if (editingId === id) {
         setEditingId(null);
         setFormDate(todayISO());
@@ -235,29 +261,6 @@ export default function DiaryPage() {
     a.download = `diary-backup-${todayISO()}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  };
-
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setImportError("");
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const text = reader.result as string;
-        const result = importBackup(text);
-        if (result.success) {
-          setImportConfirm(false);
-          handleLock();
-        } else {
-          setImportError(result.error ?? "Import failed.");
-        }
-      } catch {
-        setImportError("Invalid file.");
-      }
-      e.target.value = "";
-    };
-    reader.readAsText(file);
   };
 
   const vaultExists = hasVault();
@@ -384,6 +387,7 @@ export default function DiaryPage() {
             </div>
           </form>
         </Card>
+        <DiaryRestore onRestored={handleLock} />
       </PageLayout>
     );
   }
@@ -406,56 +410,12 @@ export default function DiaryPage() {
             <Button variant="secondary" onClick={handleExport}>
               Export backup
             </Button>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setImportConfirm(true);
-                setImportError("");
-              }}
-            >
-              Import backup
-            </Button>
           </div>
         </div>
       </Card>
 
-      {importConfirm && (
-        <Card>
-          <h2 className="mb-2 text-base font-semibold text-foreground">
-            Import backup
-          </h2>
-          <p className="mb-3 text-sm text-muted">
-            This will replace all current diary data. Unlock with your existing diary
-            password after import.
-          </p>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            className="hidden"
-            onChange={handleImportFile}
-          />
-          <div className="flex flex-wrap gap-2">
-            <Button
-              onClick={() => fileInputRef.current?.click()}
-            >
-              Choose file
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setImportConfirm(false);
-                setImportError("");
-              }}
-            >
-              Cancel
-            </Button>
-          </div>
-          {importError && (
-            <p className="mt-2 text-sm text-danger">{importError}</p>
-          )}
-        </Card>
-      )}
+      <DiaryRestore onRestored={handleLock} />
+      {saveError && <p role="alert" className="text-sm text-danger">{saveError}</p>}
 
       <Card>
         <h2 className="mb-3 text-base font-semibold text-foreground">

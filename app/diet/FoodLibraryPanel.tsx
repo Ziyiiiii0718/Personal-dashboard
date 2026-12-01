@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Button, Input } from "../components/ui";
 import { AiAccessError, postAi } from "../lib/aiClient";
+import { validateLabel } from "../lib/aiResponse";
 import { compressImage } from "../lib/compressImage";
 import { AiAccessPrompt } from "./AiAccessPrompt";
 import { caloriesFromMacros, type FoodItem } from "./types";
@@ -41,6 +42,7 @@ function toNum(s: string): number | undefined {
 
 export function FoodLibraryPanel({ items, onChange }: Props) {
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [scanReady, setScanReady] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Set when a scan is waiting on the access password, to retry afterwards. */
@@ -53,11 +55,12 @@ export function FoodLibraryPanel({ items, onChange }: Props) {
   const [formOpen, setFormOpen] = useState(items.length === 0);
   const showForm = formOpen || items.length === 0;
 
-  const macroCalories = caloriesFromMacros(
-    toNum(draft.protein),
-    toNum(draft.carbs),
-    toNum(draft.fat)
-  );
+  const protein = toNum(draft.protein);
+  const carbs = toNum(draft.carbs);
+  const fat = toNum(draft.fat);
+  const macroCalories = scanReady && [protein, carbs, fat].includes(undefined)
+    ? undefined
+    : caloriesFromMacros(protein, carbs, fat);
 
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
 
@@ -67,28 +70,22 @@ export function FoodLibraryPanel({ items, onChange }: Props) {
     setAccessPrompt(null);
     try {
       const { data, mediaType } = await compressImage(file);
-      const result = await postAi<{
-        name?: string;
-        basis?: string;
-        calories?: number;
-        protein?: number;
-        carbs?: number;
-        fat?: number;
-        note?: string;
-      }>(
+      const result = await postAi(
         "/api/ai/parse-label",
         { imageBase64: data, mediaType },
-        "Scan failed."
+        "Could not read the label. Try a clearer photo or use manual entry.",
+        validateLabel
       );
       set({
         name: result.name || draft.name,
-        basis: result.basis || "per 100g",
+        basis: result.basis,
         calories: result.calories != null ? String(result.calories) : "",
         protein: result.protein != null ? String(result.protein) : "",
         carbs: result.carbs != null ? String(result.carbs) : "",
         fat: result.fat != null ? String(result.fat) : "",
         note: result.note || "",
       });
+      setScanReady(true);
     } catch (e) {
       if (e instanceof AiAccessError) {
         setAccessPrompt({ file, wrongPassword: e.wrongPassword });
@@ -112,14 +109,15 @@ export function FoodLibraryPanel({ items, onChange }: Props) {
       name,
       basis: draft.basis.trim() || "per 100g",
       calories: toNum(draft.calories) ?? macroCalories,
-      protein: toNum(draft.protein),
-      carbs: toNum(draft.carbs),
-      fat: toNum(draft.fat),
+      protein,
+      carbs,
+      fat,
       note: draft.note.trim() || undefined,
       createdAt: new Date().toISOString(),
     };
     onChange([item, ...items]);
     setDraft(EMPTY_DRAFT);
+    setScanReady(false);
     setError(null);
     setFormOpen(false);
   };
@@ -197,6 +195,8 @@ export function FoodLibraryPanel({ items, onChange }: Props) {
             </span>
           </div>
 
+          {scanReady && <p role="status" className="text-sm text-muted">Review the scanned values and serving basis before adding this food.</p>}
+
           {accessPrompt && (
             <AiAccessPrompt
               wrongPassword={accessPrompt.wrongPassword}
@@ -248,17 +248,19 @@ export function FoodLibraryPanel({ items, onChange }: Props) {
             />
           </label>
 
-          {error && <p className="text-sm text-danger">{error}</p>}
+          {error && <p role="alert" className="text-sm text-danger">{error}</p>}
 
           <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={handleAdd}>
+            <Button type="button" onClick={handleAdd} disabled={scanning}>
               Add to library
             </Button>
             {items.length > 0 && (
               <Button
                 type="button"
                 variant="secondary"
+                disabled={scanning}
                 onClick={() => {
+                  setScanReady(false);
                   setFormOpen(false);
                   setDraft(EMPTY_DRAFT);
                   setError(null);

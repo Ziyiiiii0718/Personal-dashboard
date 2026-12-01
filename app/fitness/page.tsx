@@ -51,8 +51,11 @@ export default function FitnessPage() {
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    setEntries(loadEntries());
-    setMounted(true);
+    const frame = requestAnimationFrame(() => {
+      setEntries(loadEntries());
+      setMounted(true);
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const persist = useCallback((next: WorkoutEntry[]) => {

@@ -8,6 +8,7 @@ import { Icon, type IconName } from "./Icon";
 const groups: { label: string; items: { href: string; label: string; icon: IconName }[] }[] = [
   { label: "Plan", items: [
     { href: "/", label: "Dashboard", icon: "home" },
+    { href: "/insights", label: "Weekly Insights", icon: "calendar" },
     { href: "/todo", label: "Todo", icon: "todo" },
     { href: "/calendar", label: "Calendar", icon: "calendar" },
     { href: "/goals", label: "Goals", icon: "goals" },

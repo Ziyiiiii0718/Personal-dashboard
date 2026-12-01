@@ -50,30 +50,48 @@ export class AiAccessError extends Error {
 export async function postAi<T>(
   path: string,
   body: unknown,
-  fallbackError: string
+  fallbackError: string,
+  validate: (value: unknown) => T
 ): Promise<T> {
   const password = getAiPassword();
   if (!password) throw new AiAccessError(false);
 
-  const res = await fetch(path, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      [AI_PASSWORD_HEADER]: encodeURIComponent(password),
-    },
-    body: JSON.stringify(body),
-  });
-  // Platform errors (such as an oversized request) may not be JSON.
-  const data = (await res.json().catch(() => null)) as
-    | (T & { error?: string; code?: string })
-    | null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25_000);
+  let res: Response;
+  let data: unknown;
+  try {
+    res = await fetch(path, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [AI_PASSWORD_HEADER]: encodeURIComponent(password),
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    data = await res.json().catch(() => null);
+  } catch {
+    if (controller.signal.aborted) throw new Error("The request timed out. Try again or use manual entry.");
+    throw new Error("Network error. Check your connection and try again, or use manual entry.");
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (controller.signal.aborted) {
+    throw new Error("The request timed out. Try again or use manual entry.");
+  }
+  const problem = data as { error?: unknown; code?: unknown } | null;
 
-  if (data?.code === AI_ACCESS_DENIED_CODE) {
+  if (res.status === 401 && problem?.code === AI_ACCESS_DENIED_CODE) {
     clearAiPassword();
     throw new AiAccessError(true);
   }
   if (!res.ok || !data) {
-    throw new Error(data?.error || fallbackError);
+    throw new Error(typeof problem?.error === "string" ? problem.error : fallbackError);
   }
-  return data;
+  try {
+    return validate(data);
+  } catch {
+    throw new Error(fallbackError);
+  }
 }
