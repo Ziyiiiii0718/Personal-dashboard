@@ -12,22 +12,10 @@ export function PageLayout({
   children,
   loading = false,
 }: PageLayoutProps) {
-  if (loading) {
-    return (
-      <div className="max-w-5xl px-4 py-8 sm:px-6">
-        <h1 className="mb-6 text-2xl font-semibold tracking-tight text-heading sm:text-3xl">
-          {title}
-        </h1>
-        <p className="text-muted">Loading…</p>
-      </div>
-    );
-  }
   return (
-    <div className="max-w-5xl px-4 py-8 sm:px-6">
-      <h1 className="mb-8 text-2xl font-semibold tracking-tight text-heading sm:text-3xl">
-        {title}
-      </h1>
-      <div className="space-y-8">{children}</div>
+    <div className="planner-content">
+      <header className="planner-page-heading"><h1>{title}</h1></header>
+      {loading ? <p role="status" className="text-muted">Loading…</p> : <div className="space-y-6">{children}</div>}
     </div>
   );
 }

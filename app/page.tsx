@@ -1,294 +1,157 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Card } from "./components/ui";
+import { useEffect, useState, type ReactNode } from "react";
+import { Icon, type IconName } from "./components/Icon";
+import { getDashboardData, type DashboardData } from "./lib/dashboard-data";
 import { loadTodos, saveTodos } from "./todo/storage";
-import {
-  getDashboardData,
-  type DashboardData,
-} from "./lib/dashboard-data";
 
-function formatDeadlineDate(dateISO: string): string {
-  const d = new Date(dateISO + "T00:00:00");
-  return d.toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-  });
-}
-
-function formatMissingMeals(missing: string[]): string {
-  if (missing.length === 0) return "";
-  if (missing.length <= 2) return missing.join(", ");
-  return `${missing.slice(0, 2).join(", ")} +${missing.length - 2} more`;
-}
-
-function DashboardCard({
-  title,
-  emoji,
-  children,
-  href,
-  emptyHref,
-}: {
+function Module({ title, icon, href, action, className = "", children }: {
   title: string;
-  emoji: string;
-  children: React.ReactNode;
+  icon: IconName;
   href: string;
-  emptyHref?: string;
+  action: string;
+  className?: string;
+  children: ReactNode;
 }) {
   return (
-    <Card
-      className="relative h-full transition-shadow hover:shadow-[0_4px_20px_rgba(184,88,102,0.14)]"
-      header={
-        <>
-          <h2 className="text-base font-semibold text-heading">
-            {emoji} {title}
-          </h2>
-          <Link
-            href={href}
-            aria-label={`Open ${title}`}
-            className="text-xs font-medium text-link after:absolute after:inset-0 after:rounded-2xl after:content-[''] hover:text-link-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:rounded focus-visible:outline-focus-ring"
-          >
-            View →
-          </Link>
-        </>
-      }
-    >
-      <div className="text-sm text-muted">
-        {children}
+    <article className={`dashboard-module ${className}`}>
+      <div className="dashboard-module-heading">
+        <span className="module-icon"><Icon name={icon} /></span>
+        <h3>{title}</h3>
       </div>
-      {emptyHref != null && (
-        <Link
-          href={emptyHref}
-          className="relative z-10 mt-3 inline-block rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground hover:bg-sidebar-active focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-        >
-          Add
-        </Link>
-      )}
-    </Card>
+      <div className="dashboard-module-body">{children}</div>
+      <Link className="dashboard-action" href={href}>{action}<Icon name="arrow" size={16} /></Link>
+    </article>
   );
 }
 
 export default function DashboardPage() {
-  const [data, setData] = useState<DashboardData | null>(null);
+  const [snapshot, setSnapshot] = useState<{ date: Date; data: DashboardData } | null>(null);
 
   useEffect(() => {
-    setData(getDashboardData());
+    // Read the local date and browser storage after hydration.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSnapshot({ date: new Date(), data: getDashboardData() });
   }, []);
 
-  if (data == null) {
-    return (
-      <div className="max-w-6xl px-4 py-8 sm:px-6">
-        <h1 className="mb-6 text-2xl font-semibold tracking-tight text-heading sm:text-3xl">
-          Dashboard
-        </h1>
-        <p className="text-muted">Loading…</p>
-      </div>
-    );
+  function completeTodo(id: string) {
+    saveTodos(loadTodos().map((todo) => todo.id === id ? { ...todo, done: true } : todo));
+    setSnapshot({ date: new Date(), data: getDashboardData() });
   }
 
-  const { todos, deadlines, weight, diet, fitness } = data;
-
-  const completeTodo = (id: string) => {
-    saveTodos(
-      loadTodos().map((t) => (t.id === id ? { ...t, done: true } : t))
-    );
-    setData(getDashboardData());
-  };
-
-  const todayLabel = new Date().toLocaleDateString(undefined, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  });
+  const hour = snapshot?.date.getHours();
+  const greeting = hour == null ? "Welcome back" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 
   return (
-    <div className="max-w-6xl px-4 py-8 sm:px-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-heading sm:text-3xl">
-          Dashboard
-        </h1>
-        <p className="mb-8 mt-1 text-sm text-muted">{todayLabel}</p>
-
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
-        <DashboardCard
-          title="Todo"
-          emoji="✅"
-          href="/todo"
-          emptyHref={todos.total === 0 ? "/todo" : undefined}
-        >
-          {todos.total === 0 ? (
-            <p className="text-muted">
-              Nothing on your list yet.
-            </p>
-          ) : (
-            <>
-              <p className="mb-3">
-                <span className="font-medium text-foreground">
-                  {todos.remaining}
-                </span>
-                <span className="text-muted">
-                  {" "}
-                  remaining / {todos.total} total
-                </span>
-              </p>
-              {todos.preview.length > 0 ? (
-                <ul className="space-y-1.5">
-                  {todos.preview.map((t) => (
-                    <li key={t.id}>
-                      <label className="relative z-10 flex w-fit max-w-full cursor-pointer items-center gap-2 text-foreground">
-                        <input
-                          type="checkbox"
-                          checked={false}
-                          onChange={() => completeTodo(t.id)}
-                          aria-label={`Mark "${t.text}" done`}
-                          className="h-4 w-4 shrink-0 accent-[var(--primary)]"
-                        />
-                        <span className="truncate">{t.text}</span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-muted">
-                  All done for now.
-                </p>
-              )}
-            </>
-          )}
-        </DashboardCard>
-        <DashboardCard
-          title="Diet Today"
-          emoji="🍽️"
-          href="/diet"
-          emptyHref={diet.mealsLogged === 0 ? "/diet" : undefined}
-        >
-          <p className="mb-1">
-            <span className="font-medium text-foreground">
-              {diet.mealsLogged}
-            </span>
-            <span className="text-muted">
-              {" "}
-              / 6 meals logged
-            </span>
-          </p>
-          {diet.totalCal > 0 && (
-            <p className="text-muted">
-              {diet.totalCal} kcal
-              {diet.totalProtein > 0 && <> · {diet.totalProtein}g protein</>}
-              {" "}total
+    <div className="planner-content dashboard">
+      <header className="dashboard-hero">
+        <div>
+          {snapshot && (
+            <p className="dashboard-date"><Icon name="calendar" size={16} />
+              {snapshot.date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
             </p>
           )}
-          {diet.missingMealTypes.length > 0 && diet.missingMealTypes.length < 6 && (
-            <p className="mt-1.5 text-muted">
-              Missing: {formatMissingMeals(diet.missingMealTypes)}
-            </p>
-          )}
-          {diet.mealsLogged === 0 && (
-            <p className="text-muted">
-              Log your first meal of the day.
-            </p>
-          )}
-        </DashboardCard>
-        <DashboardCard
-          title="Fitness Today"
-          emoji="🏋️"
-          href="/fitness"
-          emptyHref={fitness.sessions === 0 ? "/fitness" : undefined}
-        >
-          {fitness.sessions === 0 ? (
-            <p className="text-muted">
-              Log a workout to start the day.
-            </p>
-          ) : (
-            <>
-              <p>
-                <span className="font-medium text-foreground">
-                  {fitness.sessions}
-                </span>
-                <span className="text-muted">
-                  {" "}
-                  sessions
-                </span>
-                {fitness.durationMin > 0 && (
-                  <span className="text-muted">
-                    {" "}
-                    · {fitness.durationMin} min total
-                  </span>
-                )}
-              </p>
-              {fitness.categories.length > 0 && (
-                <p className="mt-1 text-muted">
-                  {fitness.categories.join(", ")}
-                </p>
-              )}
-            </>
-          )}
-        </DashboardCard>
-        <DashboardCard
-          title="Upcoming"
-          emoji="📅"
-          href="/calendar"
-          emptyHref={deadlines.upcoming.length === 0 ? "/calendar" : undefined}
-        >
-          {deadlines.upcoming.length === 0 ? (
-            <p className="text-muted">
-              No deadlines in the next 7 days.
-            </p>
-          ) : (
-            <ul className="space-y-2">
-              {deadlines.upcoming.map((d) => (
-                <li key={d.id} className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-foreground">
-                    {d.title}
-                  </span>
-                  <span className="rounded-full bg-sidebar-active px-2 py-0.5 text-xs text-muted">
-                    {d.type === "exam" ? "Exam" : "DDL"}
-                  </span>
-                  <span className="text-muted">
-                    {formatDeadlineDate(d.date)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </DashboardCard>
-        <DashboardCard
-          title="Weight"
-          emoji="⚖️"
-          href="/weight"
-          emptyHref={weight.latest == null ? "/weight" : undefined}
-        >
-          {weight.latest == null ? (
-            <p className="text-muted">
-              Log your first weight to track progress.
-            </p>
-          ) : (
-            <>
-              <p>
-                <span className="font-medium text-foreground">
-                  {weight.latest} kg
-                </span>
-                <span className="text-muted">
-                  {" "}
-                  latest
-                </span>
-              </p>
-              {weight.goal != null && (
-                <p className="mt-1 text-muted">
-                  Goal {weight.goal} kg
-                  {weight.delta != null && (
-                    <>
-                      {" "}
-                      · {weight.delta > 0 ? `${weight.delta.toFixed(1)} to go` : weight.delta < 0 ? `${(-weight.delta).toFixed(1)} below` : "at goal"}
-                    </>
-                  )}
-                </p>
-              )}
-            </>
-          )}
-        </DashboardCard>
+          <h1>{greeting}.</h1>
+          <p className="dashboard-welcome">What would you like to make time for today?</p>
         </div>
+        <div className="hero-botanical" aria-hidden="true">
+          <span className="hero-stem"><i /><i /><i /></span>
+          <span className="hero-stem hero-stem-small"><i /><i /><i /></span>
+          <span className="hero-spark hero-spark-top">✦</span>
+          <span className="hero-spark hero-spark-bottom">✦</span>
+        </div>
+      </header>
+      {snapshot ? <Overview data={snapshot.data} completeTodo={completeTodo} /> : <p role="status">Loading your planner…</p>}
     </div>
+  );
+}
+
+function Overview({ data: { todos, deadlines, diet, fitness, weight }, completeTodo }: {
+  data: DashboardData;
+  completeTodo: (id: string) => void;
+}) {
+  const doneCount = todos.total - todos.remaining;
+  return (
+    <>
+      <section aria-labelledby="plan-title">
+        <h2 id="plan-title" className="dashboard-section-title">Your plan</h2>
+        <div className="dashboard-plan">
+          <Module title="Today’s tasks" icon="todo" href="/todo" action={todos.total ? "View all tasks" : "Add a task"}>
+            {todos.total > 0 ? (
+              <>
+                <div className="task-progress">
+                  <p aria-live="polite">{doneCount} of {todos.total} complete</p>
+                  <progress aria-label="Tasks completed" value={doneCount} max={todos.total} />
+                </div>
+                {todos.preview.length ? (
+                  <ul className="dashboard-list">
+                    {todos.preview.map((todo) => (
+                      <li key={todo.id}>
+                        <label className="dashboard-task">
+                          <input type="checkbox" checked={false} onChange={() => completeTodo(todo.id)} />
+                          <span>{todo.text}</span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p>You’ve checked everything off.</p>}
+              </>
+            ) : <p>Your list is clear. Give yourself one small thing to start with.</p>}
+          </Module>
+          <Module title="Upcoming deadlines" icon="calendar" href="/calendar" action="Open calendar" className="module-calendar">
+            {deadlines.upcoming.length ? (
+              <ul className="dashboard-list">
+                {deadlines.upcoming.map((deadline) => {
+                  const date = new Date(deadline.date + "T00:00:00");
+                  return (
+                    <li className="deadline-row" key={deadline.id}>
+                      <time dateTime={deadline.date}>
+                        {date.toLocaleDateString(undefined, { month: "short" })}
+                        <strong>{date.getDate()}</strong>
+                      </time>
+                      <div><strong>{deadline.title}</strong><p>{deadline.type === "exam" ? "Exam" : "Deadline"}</p></div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : <p>No deadlines in the next seven days.</p>}
+          </Module>
+        </div>
+      </section>
+      <section aria-labelledby="wellness-title">
+        <h2 id="wellness-title" className="dashboard-section-title">Wellness</h2>
+        <div className="dashboard-wellness">
+          <Module title="Meals today" icon="diet" href="/diet" action={diet.mealsLogged ? "View meal log" : "Log a meal"} className="module-diet">
+            <p><strong className="dashboard-number">{diet.mealsLogged}</strong> / 6 meals logged</p>
+            <div className="meal-progress" aria-hidden="true">
+              {Array.from({ length: 6 }, (_, index) => <span key={index} data-filled={index < diet.mealsLogged} />)}
+            </div>
+            {diet.totalCal > 0 && <p>{diet.totalCal} kcal{diet.totalProtein > 0 && ` · ${diet.totalProtein} g protein`}</p>}
+            {diet.mealsLogged > 0 && diet.missingMealTypes.length > 0 && <p>Still open · {diet.missingMealTypes.join(", ")}</p>}
+            {diet.mealsLogged === 0 && <p>Your meal log is ready when you are.</p>}
+          </Module>
+          <Module title="Movement today" icon="fitness" href="/fitness" action={fitness.sessions ? "View workouts" : "Log a workout"} className="module-fitness">
+            <p><strong className="dashboard-number">{fitness.sessions}</strong> {fitness.sessions === 1 ? "session" : "sessions"}{fitness.durationMin > 0 && ` · ${fitness.durationMin} min`}</p>
+            <p>{fitness.categories.length ? fitness.categories.join(", ") : "A little movement counts, too."}</p>
+          </Module>
+          <Module title="Weight" icon="weight" href="/weight" action={weight.latest == null ? "Add a weigh-in" : "View trend"} className="module-weight">
+            {weight.latest == null ? <p>Your first weigh-in will appear here.</p> : (
+              <>
+                <p><strong className="dashboard-number">{weight.latest}</strong> kg</p>
+                {weight.goal != null && <p>Goal {weight.goal} kg{weight.delta != null && (weight.delta === 0 ? " · at goal" : ` · ${Math.abs(weight.delta).toFixed(1)} kg ${weight.delta > 0 ? "below" : "above"} goal`)}</p>}
+              </>
+            )}
+          </Module>
+        </div>
+      </section>
+      <section aria-labelledby="personal-title">
+        <h2 id="personal-title" className="dashboard-section-title">Your space</h2>
+        <div className="dashboard-shortcuts">
+          <Link href="/goals"><span className="module-icon"><Icon name="goals" /></span><span>Goals</span><Icon name="arrow" size={17} /></Link>
+          <Link href="/diary"><span className="module-icon"><Icon name="diary" /></span><span>Private diary</span><Icon name="arrow" size={17} /></Link>
+        </div>
+      </section>
+    </>
   );
 }
